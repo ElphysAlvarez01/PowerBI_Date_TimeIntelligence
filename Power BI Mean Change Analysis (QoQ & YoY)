@@ -1,0 +1,332 @@
+# 📊 Power BI Mean Change Analysis (QoQ & YoY)
+
+**Brand × Dimension Performance — Quarter & YTD Views**
+
+This guide explains how to calculate and visualize:
+
+* Mean QoQ Change
+* Mean QoQ % Change
+* Mean YoY Change
+* Mean YoY % Change
+
+using a dataset with the following structure:
+
+**Fact Table columns**
+
+* Brand Name
+* Dimension
+* Mean
+* Rank
+* Year & Quarter (e.g., `2025 Q1`, `2025 YTD`)
+* Year
+* Time Period (`Q1`, `Q2`, `Q3`, `Q4`, `YTD`)
+* Date
+
+**DateTable columns**
+
+* Date
+* Year
+* Quarter
+* YearQuarter (e.g., `2025 Q3`)
+* Month
+* MonthNumber
+* QuarterNumber
+* QuarterIndex
+
+---
+
+# 🧠 Core Modeling Rule
+
+👉 Any time-intelligence calculation (QoQ, YoY) **must be driven by the DateTable**, not the text column `Fact[Year & Quarter]`.
+
+That means:
+
+* Use **DateTable[YearQuarter]** for Quarter visuals
+* Use **Fact[Year] + Time Period = YTD** for YTD visuals
+
+---
+
+# ⚙️ Step 1 — Model Setup
+
+### 1. Create a date-only relationship
+
+If your Date columns include time, create date-only keys:
+
+```DAX
+-- Fact table
+FactDate =
+DATE ( YEAR(FactTable[Date]), MONTH(FactTable[Date]), DAY(FactTable[Date]) )
+
+-- Date table
+DateOnly =
+DATE ( YEAR('DateTable'[Date]), MONTH('DateTable'[Date]), DAY('DateTable'[Date]) )
+```
+
+Relate:
+
+```
+FactTable[FactDate] → DateTable[DateOnly]
+```
+
+---
+
+# 📐 Step 2 — Base Measure
+
+```DAX
+Mean :=
+AVERAGE ( FactTable[Mean] )
+```
+
+*(Use MAX instead if one row exists per Brand+Dimension+Period)*
+
+---
+
+# 📊 Step 3 — Quarter QoQ & YoY Measures
+
+```DAX
+Mean Prev Quarter :=
+CALCULATE ( [Mean], DATEADD ( 'DateTable'[DateOnly], -1, QUARTER ) )
+
+Mean QoQ Change :=
+VAR prev = [Mean Prev Quarter]
+RETURN IF ( ISBLANK(prev), BLANK(), [Mean] - prev )
+
+Mean QoQ % Change :=
+VAR prev = [Mean Prev Quarter]
+RETURN IF ( ISBLANK(prev), BLANK(), DIVIDE([Mean] - prev, prev) )
+
+Mean Prev Year :=
+CALCULATE ( [Mean], DATEADD ( 'DateTable'[DateOnly], -1, YEAR ) )
+
+Mean YoY Change :=
+VAR prev = [Mean Prev Year]
+RETURN IF ( ISBLANK(prev), BLANK(), [Mean] - prev )
+
+Mean YoY % Change :=
+VAR prev = [Mean Prev Year]
+RETURN IF ( ISBLANK(prev), BLANK(), DIVIDE([Mean] - prev, prev) )
+```
+
+👉 Q1 will show blank (no previous quarter). That is expected.
+
+---
+
+# 📈 Step 4 — YTD YoY Measures
+
+YTD is stored as its own row in the fact table, so compare YTD vs prior year YTD.
+
+```DAX
+Mean YTD Prev Year :=
+VAR y = SELECTEDVALUE ( FactTable[Year] )
+RETURN
+CALCULATE (
+    [Mean],
+    FILTER (
+        ALL ( FactTable ),
+        FactTable[Year] = y - 1
+            && FactTable[Time Period] = "YTD"
+            && FactTable[Brand Name] IN VALUES(FactTable[Brand Name])
+            && FactTable[Dimension] IN VALUES(FactTable[Dimension])
+    )
+)
+
+Mean YTD YoY Change :=
+VAR prev = [Mean YTD Prev Year]
+RETURN IF ( ISBLANK(prev), BLANK(), [Mean] - prev )
+
+Mean YTD YoY % Change :=
+VAR prev = [Mean YTD Prev Year]
+RETURN IF ( ISBLANK(prev), BLANK(), DIVIDE([Mean] - prev, prev) )
+```
+
+---
+
+# 🎨 Chart Setup Instructions
+
+---
+
+# ✅ OPTION A — Two Pages (Recommended)
+
+This keeps Quarter logic and YTD logic clean.
+
+---
+
+## 📄 Page 1 — Quarter View
+
+### Visual 1 — Mean by Quarter
+
+**Bar chart**
+
+* Axis → DateTable[YearQuarter]
+* Legend (optional) → Brand Name or Dimension
+* Values → Mean
+* Page filter → Fact[Time Period] ≠ YTD
+
+---
+
+### Visual 2 — QoQ Change
+
+**Bar chart**
+
+* Axis → DateTable[YearQuarter]
+* Values → Mean QoQ Change
+
+---
+
+### Visual 3 — QoQ % Change
+
+**Bar chart**
+
+* Axis → DateTable[YearQuarter]
+* Values → Mean QoQ % Change
+
+---
+
+## 📄 Page 2 — YTD View
+
+### Visual 1 — Mean YTD by Year
+
+**Bar chart**
+
+* Axis → Fact[Year]
+* Page filter → Fact[Time Period] = YTD
+* Values → Mean
+
+---
+
+### Visual 2 — YTD YoY Change
+
+**Bar chart**
+
+* Axis → Fact[Year]
+* Values → Mean YTD YoY Change
+
+---
+
+### Visual 3 — YTD YoY %
+
+**Bar chart**
+
+* Axis → Fact[Year]
+* Values → Mean YTD YoY % Change
+
+---
+
+# 🔄 OPTION B — One Page with Slicer Toggle (Dynamic View)
+
+You can switch between Quarter and YTD with a slicer.
+
+---
+
+## Step 1 — Create View Table
+
+```DAX
+View Selector =
+DATATABLE(
+    "View", STRING,
+    {
+        {"Quarter"},
+        {"YTD"}
+    }
+)
+```
+
+Add slicer → View Selector[View]
+
+---
+
+## Step 2 — Dynamic Measures
+
+```DAX
+Mean Dynamic :=
+SWITCH (
+    SELECTEDVALUE('View Selector'[View]),
+    "Quarter", [Mean],
+    "YTD", CALCULATE([Mean], FactTable[Time Period] = "YTD")
+)
+
+Change Dynamic :=
+SWITCH (
+    SELECTEDVALUE('View Selector'[View]),
+    "Quarter", [Mean QoQ Change],
+    "YTD", [Mean YTD YoY Change]
+)
+```
+
+---
+
+## Step 3 — Visual Setup
+
+**Bar chart 1 (Mean)**
+
+* Axis → DateTable[YearQuarter] (Quarter view) OR Fact[Year] (YTD view)
+* Values → Mean Dynamic
+
+**Bar chart 2 (Change)**
+
+* Axis → Same axis as above
+* Values → Change Dynamic
+
+👉 NOTE: Axis switching cannot be fully dynamic in Power BI.
+Best practice: duplicate visuals and show/hide using bookmarks.
+
+---
+
+# 🎯 Recommended Layout for Your Goal
+
+You said:
+
+👉 “Bar chart showing Mean for a specific quarter + bar chart showing QoQ difference next to it”
+
+### Quarter dashboard row
+
+* Bar chart → Mean (Quarter)
+* Bar chart → QoQ Change
+
+### YTD dashboard row
+
+* Bar chart → Mean YTD
+* Bar chart → YTD YoY Change
+
+---
+
+# 🧪 Debug Tip
+
+```DAX
+Debug Dates :=
+FORMAT(MIN('DateTable'[DateOnly]),"yyyy-mm-dd")
+& " → " &
+FORMAT(MAX('DateTable'[DateOnly]),"yyyy-mm-dd")
+```
+
+If the date range is wide when viewing one quarter, your visual isn’t filtering DateTable.
+
+---
+
+# 🚀 Summary
+
+✔ Use DateTable fields for Quarter analysis
+✔ Use Fact[Year] + Time Period = YTD for YTD analysis
+✔ Q1 blank QoQ is expected
+✔ Q2 blank QoQ means DateTable filtering is broken
+✔ Separate Quarter & YTD views OR toggle with slicer + bookmarks
+
+---
+
+# ⭐ Future Enhancements
+
+* Variance conditional formatting
+* Tooltip showing prior quarter mean
+* Dimension scorecards
+* Brand QoQ ranking
+* Streamlit export dashboard
+
+---
+
+If you want, I can next:
+✅ Create a dynamic “variance heatmap” matrix
+✅ Add rank change measures
+✅ Build a Dimension scorecard layout
+✅ Create tooltip pages showing prior period breakdown
+
+Just tell me 🙂
